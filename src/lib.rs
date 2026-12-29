@@ -1,3 +1,5 @@
+mod export;
+mod nested;
 use quack_rs::prelude::*;
 use rds2rust::{Logical as L, RObject as R};
 use std::{io::Read, path::Path, sync::Arc};
@@ -46,14 +48,22 @@ fn info(obj: &R) -> Vec<Col> {
         ("r_class".into(), text(&class)),
     ]
 }
-fn extract(obj: R, key: &str) -> ExtResult<Vec<Col>> {
-    let R::S3Object(s) = obj else {
-        return Err(E::new("expected S3 model"));
+fn field(obj: R, key: &str) -> ExtResult<R> {
+    let (base, attrs) = match obj {
+        R::S3Object(s) => (*s.base, s.attributes),
+        R::WithAttributes { object, attributes } => (*object, attributes),
+        R::DataFrame(mut df) => {
+            return df
+                .columns
+                .shift_remove(key)
+                .ok_or_else(|| E::new("missing field"))
+        }
+        _ => return Err(E::new("expected named list")),
     };
-    let R::List(v) = *s.base else {
+    let R::List(v) = base else {
         return Err(E::new("expected list"));
     };
-    let Some(R::Character(keys)) = s.attributes.get("names") else {
+    let Some(R::Character(keys)) = attrs.get("names") else {
         return Err(E::new("unnamed list"));
     };
     let mut found = keys
@@ -65,8 +75,12 @@ fn extract(obj: R, key: &str) -> ExtResult<Vec<Col>> {
     if found.next().is_some() || keys.as_vec().len() != v.len() {
         return Err(E::new("ambiguous fields"));
     }
-    match v.into_iter().nth(i) {
-        Some(R::WithAttributes { object, attributes })
+    v.into_iter().nth(i).ok_or_else(|| E::new("missing field"))
+}
+fn extract(obj: R, key: &str) -> ExtResult<Vec<Col>> {
+    let value = field(obj, key)?;
+    match value {
+        R::WithAttributes { object, attributes }
             if attributes.get("dim").is_none() && attributes.get("class").is_none() =>
         {
             let names = attributes
@@ -124,9 +138,9 @@ struct Scan {
     rows: usize,
 }
 fn register(con: libduckdb_sys::duckdb_connection) -> ExtResult<()> {
-    for name in ["read_rds", "rds_info", "rds_extract"] {
+    for name in ["read_rds", "rds_info", "rds_extract", "rds_at"] {
         let mut b = TableFunctionBuilder::new(name).param(TypeId::Varchar);
-        if name == "rds_extract" {
+        if matches!(name, "rds_extract" | "rds_at") {
             b = b.param(TypeId::Varchar)
         }
         let table = b
@@ -136,6 +150,7 @@ fn register(con: libduckdb_sys::duckdb_connection) -> ExtResult<()> {
                 let cols = match name {
                     "read_rds" => frame(obj)?,
                     "rds_info" => info(&obj),
+                    "rds_at" => nested::at(obj, &unsafe { bind.get_parameter_value(1) }.as_str()?)?,
                     _ => extract(obj, &unsafe { bind.get_parameter_value(1) }.as_str()?)?,
                 };
                 let rows = shape(&cols.first().ok_or_else(|| E::new("no columns"))?.1)?.1;
@@ -201,7 +216,7 @@ fn register(con: libduckdb_sys::duckdb_connection) -> ExtResult<()> {
         // SAFETY: DuckDB supplies this live connection during extension registration.
         unsafe { table.register(con)? };
     }
-    Ok(())
+    unsafe { export::install(con) }
 }
 entry_point!(rds_init_c_api, |con| register(con));
 #[cfg(test)]

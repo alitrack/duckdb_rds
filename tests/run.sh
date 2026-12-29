@@ -15,6 +15,14 @@ reject "from rds_extract('lm.rds','missing')" 'missing field'
 reject "from rds_extract('lm.rds','model')" 'expected named atomic vector'
 reject "from rds_info('../tests/lm.rds')" 'basename'
 reject "from rds_info(NULL)" 'NULL'
+check "from rds_at('nested.rds','inner/mat')" $'1.0|3.0|5.0\n2.0|4.0|6.0'
+check "from rds_at('nested.rds','inner/mat/@dim')" $'2\n3'
+check "from rds_at('nested.rds','inner/tbl')" $'2\n5'
+check "from rds_at('nested.rds','inner/vec')" $'3\nNULL'
+check "from rds_at('nested.rds','fit/coefficients/@names')" $'(Intercept)\nwt'
+check "from rds_at('nested.rds','fit/coefficients')" $'(Intercept)|37.28512616734203\nwt|-5.344471572722679'
+reject "from rds_at('nested.rds','inner/nosuch')" 'missing field'
+reject "from rds_at('nested.rds','inner//tbl')" 'empty path'
 work=$(mktemp -d build/check.XXXXXXXX)
 export RDS_ROOT="$PWD/$work"
 ln -s "$PWD/tests/lm.rds" "$work/link.rds"
@@ -27,4 +35,17 @@ for obj in lm frame; do
 done
 check "from read_rds('frame.rds')" $'7|NULL|true|甲|乙\nNULL|nan|false|NULL|甲\n0|1.25|NULL||NULL'
 check "from rds_extract('lm.rds','coefficients')" $'(Intercept)|37.28512616734203\nwt|-5.344471572722679'
+sql "copy (select * from (values (7, NULL::double, true, '甲'), (NULL, 'NaN'::double, false, NULL), (0, 1.25, NULL, '')) x) to '$work/sql.rds' (format rds, names 'id,x,ok,txt')"
+check "from read_rds('sql.rds')" $'7|NULL|true|甲\nNULL|nan|false|NULL\n0|1.25|NULL|'
+sql "copy (select i::int from range(5000) t(i) order by i) to '$work/seq.rds' (format rds)"
+check "select count(*),sum(V1) from read_rds('seq.rds')" '5000|12497500'
+sql "copy (select 1 where false) to '$work/zero.rds' (format rds)"
+check "select count(*) from read_rds('zero.rds')" 0
+reject "copy (select 1) to '$work/sql.rds' (format rds)" 'refusing temporary'
+check "select sum(id) from read_rds('sql.rds')" 7
+reject "copy (select 2::bigint) to '$work/no.rds' (format rds)" 'unsupported RDS type'
+reject "copy (select 1,2) to '$work/no.rds' (format rds,names 'a,A')" 'invalid RDS column names'
+reject "copy (select '-2147483648'::int) to '$work/no.rds' (format rds)" 'INT_MIN'
+reject "copy (select 1) to '$work/../no.rds' (format rds)" 'inside RDS_ROOT'
+[[ ! -e $work/no.rds ]]
 printf 'SQL and CLI passed. Check in R from repo root with RDS_OUTPUT=%s Rscript tests/check.R\n' "$work"

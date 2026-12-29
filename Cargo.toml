@@ -1,6 +1,6 @@
 [package]
 name = "duckdb_rds"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 
 [lib]
@@ -9,6 +9,6 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 rds2rust = "=0.3.1"
-quack-rs = "=0.21.0"
+quack-rs = { version = "=0.21.0", features = ["duckdb-1-5"] }
 libduckdb-sys = { version = "=1.20001.0", features = ["loadable-extension"] }
 tempfile = "3.27.0"
