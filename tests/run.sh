@@ -1,7 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
+cd "$(dirname "$0")/.."   # repo root
+# Build the extension with the standard extension-ci-tools flow (debug: fast; also
+# compiles the standalone duckdb_rds re-encoder bin at target/debug/). Skipped if
+# the artifact is already fresh.
+if [ ! -x ./build/debug/rds.duckdb_extension ]; then
+  make debug
+fi
 export RDS_ROOT="$PWD/tests"
-sql(){ "${DUCKDB:-duckdb}" -init /dev/null -unsigned -list -noheader -bail -c "LOAD './build/rds.duckdb_extension'; $1"; }
+sql(){ "${DUCKDB:-duckdb}" -init /dev/null -unsigned -list -noheader -bail -c "LOAD './build/debug/rds.duckdb_extension'; $1"; }
 check(){ local got; got=$(sql "$1"); [[ $got == "$2" ]] || { printf 'Failed %s\nGot %s\n' "$1" "$got"; exit 1; }; }
 reject(){ local msg; if msg=$(sql "$1" 2>&1); then exit 1; fi; [[ $msg == *"$2"* ]] || { printf '%s\n' "$msg"; exit 1; }; }
 check "from read_rds('frame.rds')" $'7|NULL|true|甲|乙\nNULL|nan|false|NULL|甲\n0|1.25|NULL||NULL'
