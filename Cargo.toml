@@ -2,6 +2,8 @@
 name = "duckdb_rds"
 version = "0.2.1"
 edition = "2021"
+license = "MIT"
+description = "Read and export R .rds objects as SQL tables (read_rds / rds_info / rds_extract / rds_at / COPY TO RDS) — no R or Python runtime needed. Native Rust, rds2rust + quack-rs, 1.5.x/2.0.x GA hosts."
 
 [lib]
 name = "rds"
