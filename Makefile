@@ -26,12 +26,15 @@ include extension-ci-tools/makefiles/c_api_extensions/rust.Makefile
 
 configure: minimal_configure
 
-# Minimal configure: write files without importing duckdb. Derive the extension
-# version from the tag at HEAD when present (v0.2.1), else fall back.
+# Minimal configure: write files without importing duckdb. The extension version is
+# hard-coded (must equal the tag version; the community build stamps the footer from
+# this file). Not derived from `git tag --points-at HEAD`: that returns empty (exit 0)
+# on a branch checkout with no tag ref, leaving the file empty and breaking the
+# append_extension_metadata step. Bump this alongside the tag when releasing.
 minimal_configure:
 	@mkdir -p configure
 	@echo "$${DUCKDB_PLATFORM:-$$(uname -s)_$$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')} " | tr '[:upper:]' '[:lower:]' > configure/platform.txt
-	@echo "$${EXTENSION_VERSION:-$$(git tag --points-at HEAD 2>/dev/null | head -1 || echo v0.2.1)}" > configure/extension_version.txt
+	@echo "$${EXTENSION_VERSION:-v0.2.1}" > configure/extension_version.txt
 	@$(PYTHON_BIN) -m venv --without-pip configure/venv 2>/dev/null || $(PYTHON_BIN) -m venv configure/venv 2>/dev/null || \
 	(echo "#!/bin/sh" > configure/venv/bin/python3 && chmod +x configure/venv/bin/python3 && mkdir -p configure/venv/bin && which python3 > /dev/null && ln -sf $$(which python3) configure/venv/bin/python3)
 	@echo "Configure done: $$(cat configure/platform.txt) $$(cat configure/extension_version.txt)"
