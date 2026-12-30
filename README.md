@@ -39,7 +39,7 @@ The C COPY callback exposes types without source column names. Supply comma-sepa
 
 ## Platforms
 
-Local unsigned builds use version-sensitive COPY callbacks. Tested on Linux DuckDB 1.5.6 and 2.0.1. `bash build.sh windows_amd64` cross-builds with the Rust x86_64-pc-windows-gnu target and MinGW on Linux. Load `build/windows_amd64/rds.duckdb_extension` with the Windows CLI. The Windows 2.0.1 smoke test ran under Wine. No native Windows host testing yet.
+Local unsigned builds use version-sensitive COPY callbacks and stamp a `v1.5.6` minimum (quack-rs `duckdb-1-5` uses the unstable C-API region, whose slot layout changed at 1.5.0; pre-1.5.6 hosts are rejected at load, so they are out of scope). Tested on Linux DuckDB 1.5.6 and 2.0.1. `bash build.sh windows_amd64` cross-builds with the Rust x86_64-pc-windows-gnu target and MinGW on Linux. Load `build/windows_amd64/rds.duckdb_extension` with the Windows CLI. Native-Windows smoke tests (Windows duckdb 1.5.6 and 2.0.1 CLIs, not Wine) pass for every function and for `COPY TO RDS`, with values bit-identical to the Linux builds.
 
 ## Checks
 

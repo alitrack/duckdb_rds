@@ -30,6 +30,13 @@ pub(super) fn at(mut obj: R, path: &str) -> ExtResult<Vec<Col>> {
             if let Some(dim) = attributes.get("dim") {
                 return matrix(*object, dim);
             }
+            // A named list (e.g. the root of a saveRDS(list(...))) carries a names
+            // attribute but is not a projectable column. Surface a clear error instead
+            // of the binder's "unsupported column List".
+            if matches!(*object, R::List(_)) {
+                Err(E::new("a list cannot be projected as columns; use a path to a \
+                           data.frame, matrix or named vector (e.g. 'fit/coefficients')"))?
+            }
             let mut out = vec![];
             if let Some(names) = attributes.get("names") {
                 out.push(("term".into(), names.clone()))
@@ -37,7 +44,16 @@ pub(super) fn at(mut obj: R, path: &str) -> ExtResult<Vec<Col>> {
             out.push(("value".into(), *object));
             Ok(out)
         }
-        _ => Ok(vec![("value".into(), obj)]),
+        // A bare list (the root, or a list field) has no columns to project. Surface a
+        // clear error here rather than the binder's cryptic "unsupported column List".
+        R::List(items) if items.iter().any(|v| !matches!(v, R::List(_))) => Err(E::new(
+            "a list cannot be projected as columns; use a path to a \
+             data.frame, matrix or named vector (e.g. 'fit/coefficients')",
+        )),
+        _ => Ok(vec![(
+            "value".into(),
+            obj,
+        )]),
     }
 }
 fn matrix(obj: R, dim: &R) -> ExtResult<Vec<Col>> {

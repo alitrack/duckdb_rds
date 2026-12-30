@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
-export DUCKDB_EXTENSION_NAME=rds DUCKDB_EXTENSION_MIN_DUCKDB_VERSION=v1.2.0
+# This build uses quack-rs feature `duckdb-1-5` (unstable C-API region), whose slot
+# layout changed at 1.5.0. Stamp the floor at v1.5.6 (first stable layout) so
+# pre-1.5.6 hosts are rejected at load instead of misdispatching. 1.5.6 and 2.0.1
+# are the supported targets; lower versions are out of scope.
+export DUCKDB_EXTENSION_NAME=rds DUCKDB_EXTENSION_MIN_DUCKDB_VERSION=v1.5.6
 target_dir=${CARGO_TARGET_DIR:-target}
 platform=${1:-linux_amd64}
 case "$platform" in
@@ -21,7 +25,7 @@ out="$dir/rds.duckdb_extension"
 {
   cat "$input"
   printf '\x00\x93\x04\x10duckdb_signature\x80\x04'
-  for field in '' '' '' C_STRUCT 0.2.0 v1.2.0 "$platform" 4; do
+  for field in '' '' '' C_STRUCT 0.2.0 v1.5.6 "$platform" 4; do
     printf '%-32s' "$field" | tr ' ' '\000'
   done
   printf '%0256d' 0 | tr '0' '\000'

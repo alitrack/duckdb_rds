@@ -23,6 +23,8 @@ check "from rds_at('nested.rds','fit/coefficients/@names')" $'(Intercept)\nwt'
 check "from rds_at('nested.rds','fit/coefficients')" $'(Intercept)|37.28512616734203\nwt|-5.344471572722679'
 reject "from rds_at('nested.rds','inner/nosuch')" 'missing field'
 reject "from rds_at('nested.rds','inner//tbl')" 'empty path'
+# A list root (empty path on a list) has no columns to project.
+reject "from rds_at('nested.rds','')" 'cannot be projected as columns'
 work=$(mktemp -d build/check.XXXXXXXX)
 export RDS_ROOT="$PWD/$work"
 ln -s "$PWD/tests/lm.rds" "$work/link.rds"
