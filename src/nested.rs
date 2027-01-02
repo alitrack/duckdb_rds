@@ -23,6 +23,16 @@ pub(super) fn at(mut obj: R, path: &str) -> ExtResult<Vec<Col>> {
     }
     match obj {
         R::DataFrame(_) => frame(obj),
+        R::S3Object(s) if s.class.iter().any(|c| c.as_ref() == "ts") => {
+            if !matches!(*s.base, R::Real(_) | R::Integer(_)) {
+                return Err(E::new("expected numeric ts values"));
+            }
+            if let Some(dim) = s.attributes.get("dim") {
+                matrix(*s.base, dim)
+            } else {
+                Ok(vec![("value".into(), *s.base)])
+            }
+        }
         R::WithAttributes { object, attributes } => {
             if attributes.get("class").is_some() {
                 return Err(E::new("unsupported class"));
@@ -34,8 +44,10 @@ pub(super) fn at(mut obj: R, path: &str) -> ExtResult<Vec<Col>> {
             // attribute but is not a projectable column. Surface a clear error instead
             // of the binder's "unsupported column List".
             if matches!(*object, R::List(_)) {
-                Err(E::new("a list cannot be projected as columns; use a path to a \
-                           data.frame, matrix or named vector (e.g. 'fit/coefficients')"))?
+                Err(E::new(
+                    "a list cannot be projected as columns; use a path to a \
+                           data.frame, matrix or named vector (e.g. 'fit/coefficients')",
+                ))?
             }
             let mut out = vec![];
             if let Some(names) = attributes.get("names") {
@@ -50,10 +62,7 @@ pub(super) fn at(mut obj: R, path: &str) -> ExtResult<Vec<Col>> {
             "a list cannot be projected as columns; use a path to a \
              data.frame, matrix or named vector (e.g. 'fit/coefficients')",
         )),
-        _ => Ok(vec![(
-            "value".into(),
-            obj,
-        )]),
+        _ => Ok(vec![("value".into(), obj)]),
     }
 }
 fn matrix(obj: R, dim: &R) -> ExtResult<Vec<Col>> {

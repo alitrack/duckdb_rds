@@ -56,5 +56,21 @@ reject "copy (select 2::bigint) to '$work/no.rds' (format rds)" 'unsupported RDS
 reject "copy (select 1,2) to '$work/no.rds' (format rds,names 'a,A')" 'invalid RDS column names'
 reject "copy (select '-2147483648'::int) to '$work/no.rds' (format rds)" 'INT_MIN'
 reject "copy (select 1) to '$work/../no.rds' (format rds)" 'inside RDS_ROOT'
+sql "copy (select i::int,i::double from range(1,5001) t(i) order by i desc) to '$work/ts.rds' (format rds, ts '2024,12,12')"
+check "from rds_at('ts.rds','') limit 3" $'1.0\n2.0\n3.0'
+check "select count(*),sum(value) from rds_at('ts.rds','')" '5000|12502500.0'
+sql "copy (from (values (2,NULL::int,7.5::double),(1,3,8),(3,4,9))) to '$work/mts.rds' (format rds, names 'a,b', ts '2024,4,4')"
+check "from rds_at('mts.rds','@tsp')" $'2024.75\n2025.25\n4.0'
+check "from rds_at('mts.rds','')" $'3.0|8.0\nNULL|7.5\n4.0|9.0'
+reject "copy (select 1,2) to '$work/no.rds' (format rds, ts '2024,5,4')" 'TS expects'
+if msg=$(sql "copy (select 1,2) to '$work/no.rds' (format rds, ts NULL)" 2>&1); then exit 1; fi
+[[ $msg == *'NULL is not supported'* || $msg == *'expected non-null RDS option'* ]]
+reject "copy (select 1,true) to '$work/no.rds' (format rds, ts '2024,1,4')" 'TS expects'
+reject "copy (select 1,2 where false) to '$work/no.rds' (format rds, ts '2024,1,4')" 'TS requires observations'
+for k in 1 3 NULL; do
+  reject "copy (from (values (1,7),($k,8))) to '$work/no.rds' (format rds, ts '2024,1,4')" 'permutation'
+done
+sql "copy (from (values (1,NULL::integer,'NaN'::double),(2,3,4))) to '$work/missing.rds' (format rds, ts '2024,1,4')"
+check "from rds_at('missing.rds','')" $'NULL|nan\n3.0|4.0'
 [[ ! -e $work/no.rds ]]
 printf 'SQL and CLI passed. Check in R from repo root with RDS_OUTPUT=%s Rscript tests/check.R\n' "$work"

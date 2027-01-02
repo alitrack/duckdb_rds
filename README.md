@@ -46,3 +46,17 @@ The extension builds with the standard DuckDB `extension-ci-tools` system (`make
 ## Checks
 
 Run `cargo test --locked` and `cargo clippy --locked --all-targets -- -D warnings`. `bash tests/run.sh` exercises every table function and the `COPY` path against the built artifact and prints the R command to validate the outputs. The example fixtures were generated with R 4.6; regenerate by running `Rscript fixtures.R` from `tests/` in a clean checkout. The `lm` fixture uses the built-in `mtcars` dataset.
+## Regular time series
+
+Use `TS 'year,period,frequency'` to export a numeric R `ts` vector or a multivariate `mts` matrix. Omit `TS` for the usual data frame. With `RDS_ROOT` set to `tests`, run from the repository root using a fresh output name.
+
+```sql
+COPY (SELECT i::INTEGER, i::DOUBLE, (i*2)::INTEGER FROM range(1,9) t(i))
+TO 'tests/quarter.rds' (FORMAT RDS, TS '2024,4,4', NAMES 'sales,cost');
+FROM rds_at('quarter.rds','@tsp');
+FROM rds_at('quarter.rds','');
+```
+
+The first column must be an INTEGER permutation of 1 through N. It determines observation order and counts toward the buffer limits. Supply at least one observation. Include a row with NULL values for a missing period. Remaining columns must be INTEGER or DOUBLE and are stored as doubles. `NAMES` covers only these value columns. A single series is unnamed. Matrices retain column names in R and project as `V1`, `V2`, ... in SQL.
+
+Use integer years from -9999 through 9999 and `1 <= period <= frequency <= 366`. Periods are equally spaced within each year. A frequency of 365 does not adjust for leap years. Read numeric values with `rds_at(file,'')` and the start, end and frequency separately with `rds_at(file,'@tsp')`.

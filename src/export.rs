@@ -4,9 +4,15 @@ use libduckdb_sys as db;
 use quack_rs::copy_function::*;
 use std::{io::Write, path::PathBuf, sync::Mutex};
 
-type Schema = Vec<(String, TypeId)>;
+mod series;
+use series::Series;
+struct Schema {
+    fields: Vec<(String, TypeId)>,
+    series: Option<Series>,
+}
 struct Buffer {
     path: PathBuf,
+    series: Option<Series>,
     cols: Vec<Col>,
     rows: usize,
     strings: usize,
@@ -32,26 +38,44 @@ unsafe extern "C" fn bind(raw: db::duckdb_copy_function_bind_info) {
         if n == 0 || n > 4096 {
             return Err(E::new("expected 1..4096 columns"));
         }
-        let mut names: Vec<String> = (1..=n).map(|i| format!("V{i}")).collect();
+        let mut names: Option<Vec<String>> = None;
+        let mut series = None;
         if let Some(o) = b.options().filter(|x| !x.is_sql_null()) {
-            if o.struct_field_names() != ["NAMES"] {
-                return Err(E::new("only NAMES is supported"));
+            for (i, key) in o.struct_field_names().iter().enumerate() {
+                let child = o
+                    .struct_child(i as _)
+                    .filter(|v| !v.is_sql_null())
+                    .ok_or_else(|| E::new("expected non-null RDS option"))?;
+                match key.as_str() {
+                    "NAMES" => {
+                        names = Some(
+                            child
+                                .as_str()?
+                                .split(',')
+                                .map(|s| s.trim().to_string())
+                                .collect(),
+                        )
+                    }
+                    "TS" => series = Some(Series::parse(&child.as_str()?)?),
+                    _ => return Err(E::new("only NAMES and TS are supported")),
+                }
             }
-            let value = o
-                .struct_child(0)
-                .ok_or_else(|| E::new("expected NAMES"))?
-                .as_str()?;
-            names = value.split(',').map(|s| s.trim().to_string()).collect();
         }
+        let width = n - usize::from(series.is_some());
+        if width == 0 {
+            return Err(E::new("TS requires a value column"));
+        }
+        let names = names.unwrap_or_else(|| (1..=width).map(|i| format!("V{i}")).collect());
         let mut seen = std::collections::HashSet::new();
-        if names.len() != n
+        if names.len() != width
             || names
                 .iter()
                 .any(|k| k.is_empty() || k.contains('\0') || !seen.insert(k.to_ascii_lowercase()))
         {
             return Err(E::new("invalid RDS column names"));
         }
-        let mut schema = Schema::new();
+        let mut schema = Vec::new();
+        let names = series.iter().map(|_| String::new()).chain(names);
         for (i, name) in names.into_iter().enumerate() {
             let t = b
                 .column_type(i as u64)
@@ -65,9 +89,20 @@ unsafe extern "C" fn bind(raw: db::duckdb_copy_function_bind_info) {
                     "unsupported RDS type {t:?}; cast explicitly"
                 )));
             }
+            if series.is_some()
+                && ((i == 0 && t != TypeId::Integer)
+                    || (i > 0 && !matches!(t, TypeId::Double | TypeId::Integer)))
+            {
+                return Err(E::new(
+                    "TS expects INTEGER positions followed by INTEGER or DOUBLE values",
+                ));
+            }
             schema.push((name, t));
         }
-        b.set_bind_data_typed(schema);
+        b.set_bind_data_typed(Schema {
+            fields: schema,
+            series,
+        });
         Ok(())
     });
 }
@@ -96,10 +131,10 @@ unsafe extern "C" fn init(raw: db::duckdb_copy_function_global_init_info) {
             return Err(E::new("use a fresh .rds path inside RDS_ROOT"));
         }
         let mut cols = vec![];
-        for (k, t) in b
+        let schema = b
             .bind_data_ref::<Schema>()
-            .ok_or_else(|| E::new("missing schema"))?
-        {
+            .ok_or_else(|| E::new("missing schema"))?;
+        for (k, t) in &schema.fields {
             let v = match t {
                 TypeId::Integer => R::Integer(vec![].into()),
                 TypeId::Double => R::Real(vec![].into()),
@@ -112,6 +147,7 @@ unsafe extern "C" fn init(raw: db::duckdb_copy_function_global_init_info) {
         b.set_global_state_typed(Mutex::new(Buffer {
             path,
             cols,
+            series: schema.series,
             rows: 0,
             strings: 0,
         }));
@@ -192,14 +228,16 @@ unsafe extern "C" fn finish(raw: db::duckdb_copy_function_finalize_info) {
             .ok_or_else(|| E::new("missing state"))?
             .lock()
             .map_err(|_| E::new("poisoned state"))?;
-        let columns = std::mem::take(&mut s.cols)
-            .into_iter()
-            .map(|(k, v)| (Arc::from(k), v))
-            .collect();
-        let row_names = (1..=s.rows)
-            .map(|i| Some(Arc::from(i.to_string())))
-            .collect();
-        let df = R::DataFrame(Box::new(rds2rust::DataFrameData { columns, row_names }));
+        let cols = std::mem::take(&mut s.cols);
+        let df = if let Some(series) = s.series {
+            series.object(cols, s.rows)?
+        } else {
+            let columns = cols.into_iter().map(|(k, v)| (Arc::from(k), v)).collect();
+            let row_names = (1..=s.rows)
+                .map(|i| Some(Arc::from(i.to_string())))
+                .collect();
+            R::DataFrame(Box::new(rds2rust::DataFrameData { columns, row_names }))
+        };
         let data = rds2rust::write_rds(&df).map_err(|e| E::new(e.to_string()))?;
         if data.len() as u64 > LIMIT {
             return Err(E::new("RDS exceeds 64 MiB"));
